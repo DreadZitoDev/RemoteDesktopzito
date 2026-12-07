@@ -32,7 +32,7 @@ internal interface IScreenSource : IDisposable
         }
         catch (Exception ex) when (ex is SharpGenException or NotSupportedException or InvalidOperationException)
         {
-            Console.WriteLine($"Desktop Duplication no disponible ({ex.Message}), se usa GDI");
+            System.Diagnostics.Debug.WriteLine($"Desktop Duplication no disponible ({ex.Message}), se usa GDI");
             return new GdiScreenSource();
         }
     }

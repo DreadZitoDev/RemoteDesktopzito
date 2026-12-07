@@ -1,32 +1,36 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using RemoteClanker.Shared;
 
 namespace RemoteClanker.Host;
 
-internal sealed class HostSession(TcpClient tcp, string password, bool forceGdi)
+internal sealed class HostSession(TcpClient tcp, string password, bool forceGdi, Action<string> log)
 {
     private const int MAX_FPS = 30;
     private const int CAPTURE_TIMEOUT_MS = 100;
     private const int AUTH_TIMEOUT_SECONDS = 10;
     private const int FAILED_AUTH_DELAY_MS = 1000;
 
-    public async Task RunAsync()
+    /// <summary>Authenticates the peer, then streams the screen and injects its input until either side stops.</summary>
+    /// <param name="onAuthenticated">Called once the peer proved it knows the password, before streaming starts.</param>
+    /// <param name="ct">Cancelling it ends the session (used to kick the peer or stop hosting).</param>
+    public async Task RunAsync(Action onAuthenticated, CancellationToken ct)
     {
         using var connection = new FramedConnection(tcp);
-        var endPoint = connection.RemoteEndPoint;
+        var peer = (connection.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "desconocido";
 
-        if (!await AuthenticateAsync(connection))
+        if (!await AuthenticateAsync(connection, ct))
         {
-            Console.WriteLine($"[{endPoint}] Contraseña incorrecta, conexión rechazada");
-            await Task.Delay(FAILED_AUTH_DELAY_MS);
+            log($"Intento con contraseña incorrecta desde {peer}");
+            await Task.Delay(FAILED_AUTH_DELAY_MS, ct);
             return;
         }
 
-        Console.WriteLine($"[{endPoint}] Cliente autenticado");
+        onAuthenticated();
 
         var injector = new InputInjector();
-        using var cts = new CancellationTokenSource();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var streaming = StreamScreenAsync(connection, cts.Token);
         var receiving = ReceiveInputAsync(connection, injector, cts.Token);
 
@@ -35,12 +39,15 @@ internal sealed class HostSession(TcpClient tcp, string password, bool forceGdi)
         await Task.WhenAll(streaming, receiving).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         injector.ReleaseAll();
 
-        Console.WriteLine($"[{endPoint}] Desconectado: {finished.Exception?.GetBaseException().Message ?? "fin de la sesión"}");
+        log(ct.IsCancellationRequested
+            ? $"Sesión de {peer} terminada desde este equipo"
+            : $"{peer} se desconectó{(finished.Exception?.GetBaseException() is { } error and not EndOfStreamException ? $" ({error.Message})" : "")}");
     }
 
-    private async Task<bool> AuthenticateAsync(FramedConnection connection)
+    private async Task<bool> AuthenticateAsync(FramedConnection connection, CancellationToken ct)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(AUTH_TIMEOUT_SECONDS));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(AUTH_TIMEOUT_SECONDS));
         var nonce = Auth.CreateNonce();
 
         await connection.SendAsync(MessageType.Challenge, nonce, timeout.Token);
@@ -54,7 +61,7 @@ internal sealed class HostSession(TcpClient tcp, string password, bool forceGdi)
     {
         using var source = IScreenSource.Create(forceGdi);
         using var encoder = new FrameEncoder();
-        Console.WriteLine($"Captura: {source.Name}, {source.Frame.Width}x{source.Frame.Height}");
+        Debug.WriteLine($"Captura: {source.Name}, {source.Frame.Width}x{source.Frame.Height}");
 
         var dirtyRects = new List<Rectangle>();
         var frameInterval = TimeSpan.FromSeconds(1.0 / MAX_FPS);

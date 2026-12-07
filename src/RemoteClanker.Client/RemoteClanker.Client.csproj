@@ -6,11 +6,15 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Required by the host side too: screen capture and SendInput coordinates must not be DPI-virtualized. -->
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>RemoteClanker</AssemblyName>
+    <RootNamespace>RemoteClanker.Client</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\RemoteClanker.Shared\RemoteClanker.Shared.csproj" />
+    <ProjectReference Include="..\RemoteClanker.Host\RemoteClanker.Host.csproj" />
   </ItemGroup>
 
 </Project>
